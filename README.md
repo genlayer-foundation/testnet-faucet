@@ -129,7 +129,7 @@ Repository changes alone do not update Vercel settings or deploy the migration.
 - Keep the existing Redis credentials and keys: cooldowns, statistics and daily-cap
   usage carry over. Do not reset or namespace claim history for this migration.
 - Keep `FAUCET_PRIVATE_KEY` if it derives the expected faucet address
-  `0x08E9F4723CF5A27866bB11eD2C41162e05206777`. Verify the derived public address
+  `0xdF1fEa8d3aB0f923Ab0B08730457861644F894Cf`. Verify the derived public address
   without displaying the key. The wallet needs native GEN on Orbit plus gas.
 - Existing wallet entries using chain ID `4221` may still point at the old zkSync
   chain. Edit their RPC and explorer to the new values; accepting “Add network”
@@ -160,6 +160,54 @@ approved rollout, verify a real claim's receipt, recipient balance increase,
 explorer link and retained cooldowns. A returned transaction hash alone does not
 confirm mining. Do not use production Redis for local claim tests.
 
+## Wallet-signed claims
+
+Deploy `contracts/FaucetClaims.sol` on the configured rollup with the **public
+address** of the production faucet signer as its constructor argument. A
+separate deployment wallet can pay deployment gas. With Foundry and an
+encrypted deployer account, the deployment command is:
+
+```sh
+forge create contracts/FaucetClaims.sol:FaucetClaims --broadcast \
+  --rpc-url "$RPC_URL" --account "$DEPLOYER_ACCOUNT" \
+  --constructor-args "$FAUCET_SIGNER_ADDRESS"
+```
+
+Set `VAULT` to the address printed by `forge create`. Check
+`cast call "$VAULT" 'sponsor()(address)' --rpc-url "$RPC_URL"`.
+Set `NEXT_PUBLIC_CLAIM_CONTRACT` to that deployment address and rebuild the
+app. With the variable unset, the existing direct-transfer flow stays active.
+The faucet signer funds each reservation individually. The vault requires no
+initial deposit. Run the contract suite with `forge test`. For rollout, deploy
+this app version in direct mode first and drain requests from the older app
+version before enabling the contract. Both modes in this version coordinate
+through the same sender lock.
+
+Eligible users select their wallet in RainbowKit. Set
+`NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` before building to enable WalletConnect
+QR codes and mobile wallet links. Use the project's public ID from the Reown
+Dashboard and allow the deployed faucet origin. Browser wallets are available
+without this setting. WalletConnect users confirm the wallet app’s RPC when using
+the shared chain ID. Safe proposals can be resumed after multisig execution.
+The server reserves the
+weekly claim and escrows its full configured amount. Wallets below 1 GEN
+receive an additional 1 GEN immediately for gas. The user's wallet submits
+`claim()` with zero value and collects its credit. The success link points to
+the user's confirmed transaction. A canceled wallet prompt or page reload can
+resume the existing credit. Reserved credits remain redeemable onchain.
+
+Redis applies the existing GitHub, address, IP and daily admission limits before
+subsidizing gas. A reservation can retry preparation for seven days. The
+enabled API returns `{ "success": true, "amount": "100" }` when funded or HTTP
+202 with `pending: true` while funding is pending. Redis stores the signed
+funding transaction before broadcast. Retries reuse it. After two minutes the
+sponsor can raise its fee with the same nonce and calldata. Receipt recovery
+checks prior hashes as well. Stats reads
+also reconcile its receipt. Both faucet modes share the UTC daily admission
+counter. A direct send with an ambiguous RPC outcome retains its daily slot.
+Faucet stats count funded allocations. For sender-based MAU, count distinct senders of successful
+`claim()` transactions that emitted `Claimed`.
+
 ## API
 
 ### `POST /api/claim`
@@ -173,7 +221,7 @@ Request a token claim.
 }
 ```
 
-**Success (200):**
+**Direct-transfer success (200):**
 ```json
 {
   "success": true,

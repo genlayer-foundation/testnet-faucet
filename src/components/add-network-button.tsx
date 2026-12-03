@@ -10,7 +10,7 @@ interface WalletNetwork {
   blockExplorerUrls: string[];
 }
 
-export function AddNetworkButton({ network }: { network: WalletNetwork }) {
+export function AddNetworkButton({ network, settingsOnly = false }: { network: WalletNetwork; settingsOnly?: boolean }) {
   const [status, setStatus] = useState<"idle" | "adding" | "added" | "error">(
     "idle"
   );
@@ -36,7 +36,7 @@ export function AddNetworkButton({ network }: { network: WalletNetwork }) {
 
   return (
     <div className="space-y-3">
-      <button
+      {!settingsOnly && <button
         onClick={addNetwork}
         disabled={status === "adding"}
         className="group flex h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-white px-4 text-[13px] font-medium text-text-primary transition-all hover:border-brand-purple/20 hover:bg-brand-purple-light hover:text-brand-purple disabled:opacity-50"
@@ -83,7 +83,7 @@ export function AddNetworkButton({ network }: { network: WalletNetwork }) {
         {status === "adding" && "Adding..."}
         {status === "added" && "Network request accepted"}
         {status === "error" && "Failed - Try Again"}
-      </button>
+      </button>}
       <details className="text-[12px] text-text-secondary">
         <summary className="cursor-pointer">Already have a GenLayer network in your wallet?</summary>
         <p className="mt-2">

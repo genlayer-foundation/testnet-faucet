@@ -5,7 +5,7 @@ import { useState } from "react";
 interface TransactionResultProps {
   txHash: string;
   explorerUrl: string;
-  amount: number;
+  amount: number | string;
 }
 
 export function TransactionResult({

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { claimContract } from "@/lib/claim-contract";
 import type { FaucetStats } from "@/types";
 
 export function FaucetStatsDisplay() {
@@ -44,7 +45,7 @@ export function FaucetStatsDisplay() {
 
   const items = [
     {
-      label: "Total Claims",
+      label: claimContract ? "Funded claims" : "Total Claims",
       value: stats.totalClaims.toLocaleString(),
       icon: (
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-brand-purple/50">

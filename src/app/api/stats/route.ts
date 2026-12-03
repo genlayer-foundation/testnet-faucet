@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { getStats, getDailyCapLimit, REJECTION_REASONS } from "@/lib/stats";
 import { getFaucetBalance } from "@/lib/faucet";
+import { reconcileFunding } from "@/lib/sponsor-transaction";
 import type { FaucetStats } from "@/types";
 
 export const revalidate = 30;
 
 export async function GET(): Promise<NextResponse<FaucetStats>> {
   try {
+    await reconcileFunding(false).catch(() => console.warn("Funding receipt reconciliation deferred"));
     const [stats, faucetBalance] = await Promise.all([
       getStats(),
       getFaucetBalance(),

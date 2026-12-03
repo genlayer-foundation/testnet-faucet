@@ -1,28 +1,25 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
-import { useSession, signIn } from "next-auth/react";
+import { useState, useRef, useCallback, useEffect } from "react";
+import { ClaimError, claimErrorMessage } from "@/lib/claim-error";
+import type { connectClaimWallet } from "@/lib/claim-wallet";
 import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { TransactionResult } from "./transaction-result";
+import { claimContract } from "@/lib/claim-contract";
 import type { ClaimResponse } from "@/types";
 
-function GitHubIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 16 16"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-    </svg>
-  );
+interface FaucetFormProps {
+  walletAddress?: string;
+  getWallet?: () => ReturnType<typeof connectClaimWallet>;
 }
 
-export function FaucetForm() {
-  const { data: session, status } = useSession();
-  const [address, setAddress] = useState("");
+export function FaucetForm({ walletAddress, getWallet }: FaucetFormProps) {
+  const [recipient, setAddress] = useState("");
+  const address = claimContract ? walletAddress ?? "" : recipient;
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [stage, setStage] = useState("");
+  const [resume, setResume] = useState(false);
+  const [paidAmount, setPaidAmount] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ClaimResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,9 +38,21 @@ export function FaucetForm() {
     setTurnstileToken(null);
   }, []);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    let active = true;
+    if (getWallet && walletAddress) {
+      getWallet().then(async wallet => Boolean(wallet.pending()) || await wallet.credit() > BigInt(0))
+        .then(available => { if (active) setResume(available); })
+        .catch(cause => { if (active) setError(claimErrorMessage(cause)); });
+    }
+    return () => { active = false; mounted.current = false; };
+  }, [getWallet, walletAddress]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!address.trim() || !turnstileToken || loading) return;
+    if (!address.trim() || (!turnstileToken && !resume) || loading) return;
 
     setLoading(true);
     setError(null);
@@ -53,6 +62,45 @@ export function FaucetForm() {
     try {
       const formData = new FormData(e.target as HTMLFormElement);
       const honeypot = formData.get("website") as string;
+
+      if (claimContract) {
+        if (!getWallet) throw new ClaimError("Connect a wallet to claim.");
+        const wallet = await getWallet();
+        let hash = wallet.pending();
+        if (!hash) {
+          if (await wallet.credit() === BigInt(0)) {
+            setResume(false);
+            setStage("Preparing your claim and gas");
+            for (let attempt = 0; ; attempt++) {
+              if (!mounted.current) return;
+              const res = await fetch("/api/claim", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ address, turnstileToken, website: honeypot || undefined }),
+              });
+              const data = await res.json();
+              if (res.status === 202 && data.pending && attempt < 15) {
+                await new Promise(resolve => setTimeout(resolve, 2000));
+                continue;
+              }
+              if (!res.ok || !data.success || !data.amount) {
+                if (typeof data.retryAfter === "number") setRetryAfter(data.retryAfter);
+                throw new ClaimError(data.error || "Preparation is still pending. Try again to resume.");
+              }
+              break;
+            }
+          }
+          setResume(true);
+          setStage("Confirm the claim in your wallet");
+          if (!mounted.current) return;
+          hash = await wallet.redeem();
+        }
+        setStage("Waiting for confirmation");
+        const payment = await wallet.confirm(hash);
+        setPaidAmount(payment.amount);
+        setResult({ success: true, ...payment });
+        return;
+      }
 
       const res = await fetch("/api/claim", {
         method: "POST",
@@ -74,12 +122,13 @@ export function FaucetForm() {
         turnstileRef.current?.reset();
         setTurnstileToken(null);
       }
-    } catch {
-      setError("Network error. Please check your connection and try again.");
+    } catch (cause) {
+      setError(claimContract ? claimErrorMessage(cause) : "Network error. Please check your connection and try again.");
       turnstileRef.current?.reset();
       setTurnstileToken(null);
     } finally {
       setLoading(false);
+      setStage("");
     }
   };
 
@@ -90,46 +139,19 @@ export function FaucetForm() {
     return `${minutes}m`;
   };
 
-  if (status === "loading") {
-    return (
-      <div className="space-y-4">
-        <div className="h-[44px] w-full rounded-xl skeleton-shimmer" />
-        <div className="h-[44px] w-full rounded-xl skeleton-shimmer" />
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <div className="space-y-4 text-center">
-        <button
-          onClick={() => signIn("github")}
-          className="btn-glow flex h-[44px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-gradient-to-b from-brand-purple to-[#8a3ae0] px-4 text-[14px] font-semibold text-white"
-        >
-          <GitHubIcon className="h-4.5 w-4.5" />
-          Sign in with GitHub
-        </button>
-        <p className="text-[12px] text-text-secondary">
-          A GitHub account older than 3 months with at least 1 public repo is required.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-5">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label
-            htmlFor="address"
-            className="mb-1.5 block text-[13px] font-medium text-text-primary"
-          >
-            Wallet Address
-          </label>
+          {!claimContract && <label htmlFor="address" className="mb-1.5 block text-[13px] font-medium text-text-primary">Wallet Address</label>}
           <p className="mb-2 text-[12px] text-text-secondary">
             Requires at least {minEthBalance} ETH on Ethereum mainnet
           </p>
-          <input
+          {claimContract ? (
+              <p className="text-xs text-text-secondary">
+                Wallets with less than 1 GEN receive 1 GEN for gas. Confirm the claim in your wallet to collect your tokens.
+              </p>
+          ) : <input
             id="address"
             type="text"
             value={address}
@@ -140,7 +162,7 @@ export function FaucetForm() {
             placeholder="0x..."
             disabled={loading || !!result}
             className="input-field h-[44px] w-full rounded-xl border border-black/[0.08] bg-surface-secondary/60 px-4 font-mono text-[14px] text-text-primary placeholder:text-text-placeholder focus:border-brand-purple focus:outline-none disabled:opacity-50"
-          />
+          />}
         </div>
 
         {/* Honeypot field — hidden from real users, bots auto-fill it */}
@@ -155,7 +177,7 @@ export function FaucetForm() {
           />
         </div>
 
-        {siteKey && (
+        {siteKey && !resume && !result && (
           <div className="flex justify-center">
             <Turnstile
               ref={turnstileRef}
@@ -171,7 +193,7 @@ export function FaucetForm() {
         {!result && (
           <button
             type="submit"
-            disabled={!address.trim() || !turnstileToken || loading}
+            disabled={!address.trim() || (!turnstileToken && !resume) || loading}
             className="btn-glow flex h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-brand-purple to-[#8a3ae0] px-4 text-[14px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:[transform:none]"
           >
             {loading ? (
@@ -195,17 +217,17 @@ export function FaucetForm() {
                     d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
                   />
                 </svg>
-                Sending GEN...
+                <span role="status">{stage || "Sending GEN…"}</span>
               </>
             ) : (
-              `Claim ${claimAmount} GEN`
+              resume ? "Resume claim" : `Claim ${claimAmount} GEN`
             )}
           </button>
         )}
       </form>
 
       {error && (
-        <div className="rounded-xl border border-error/15 bg-error-light px-4 py-3">
+        <div role="alert" className="rounded-xl border border-error/15 bg-error-light px-4 py-3">
           <p className="text-[13px] font-medium text-error">{error}</p>
           {retryAfter && retryAfter > 0 && (
             <p className="mt-1 text-[12px] text-text-secondary">
@@ -219,14 +241,16 @@ export function FaucetForm() {
         <TransactionResult
           txHash={result.txHash}
           explorerUrl={result.explorerUrl}
-          amount={claimAmount}
+          amount={paidAmount || claimAmount}
         />
       )}
 
-      {result?.success && (
+      {!claimContract && result?.success && (
         <button
           onClick={() => {
             setAddress("");
+            setResume(false);
+            setPaidAmount("");
             resetForm();
           }}
           className="flex h-[40px] w-full items-center justify-center rounded-xl bg-surface-secondary/80 px-4 text-[13px] font-medium text-text-secondary ring-1 ring-black/[0.04] transition-all hover:bg-surface-secondary hover:text-text-primary"
