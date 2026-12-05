@@ -1,5 +1,6 @@
 import { Header } from "@/components/header";
-import { FaucetForm } from "@/components/faucet-form";
+import { FaucetEntry } from "@/components/faucet-entry";
+import { claimContract } from "@/lib/claim-contract";
 import { FaucetStatsDisplay } from "@/components/faucet-stats";
 import { AddNetworkButton } from "@/components/add-network-button";
 import { Footer } from "@/components/footer";
@@ -56,7 +57,7 @@ export default function Home() {
 
           {/* Form card */}
           <div className="card-elevated rounded-2xl p-6">
-            <FaucetForm />
+            <FaucetEntry />
           </div>
 
           {/* Info pills */}
@@ -104,7 +105,7 @@ export default function Home() {
           </div>
 
           {/* Add network */}
-          <AddNetworkButton network={{
+          <AddNetworkButton settingsOnly={Boolean(claimContract)} network={{
             chainId: `0x${chain.id.toString(16)}`,
             chainName: chain.name,
             nativeCurrency: chain.nativeCurrency,

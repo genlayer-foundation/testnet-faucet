@@ -38,7 +38,7 @@ function currentHourKey(): string {
   return new Date().toISOString().slice(0, 13);
 }
 
-function secondsUntilUtcMidnight(): number {
+export function secondsUntilUtcMidnight(): number {
   const now = new Date();
   const next = new Date(Date.UTC(
     now.getUTCFullYear(),
@@ -56,6 +56,22 @@ export function getDailyCapLimit(): number {
   if (raw === undefined || raw === "") return DEFAULT_DAILY_CAP;
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_DAILY_CAP;
+}
+
+// Seed from historical direct claims on the first admission after rollout.
+export const dailyAdmissionLua = `
+local used = tonumber(redis.call('GET', admissions) or redis.call('GET', historical) or 0)
+if used >= tonumber(limit) then return 'daily' end
+redis.call('SET', admissions, used + 1, 'EX', 172800)`;
+
+export async function reserveDirectSlot() {
+  const day = todayKey();
+  const result = await getRedis().eval(`
+    local admissions, historical, limit = KEYS[1], KEYS[2], ARGV[1]
+    ${dailyAdmissionLua}
+    return 'ok'`,
+    [`claim:admissions:${day}`, KEYS.dailyClaims(day)], [getDailyCapLimit()]);
+  return result === "ok";
 }
 
 export async function recordClaim(address: string): Promise<void> {
@@ -96,7 +112,10 @@ export async function getDailyCap(): Promise<{
   resetInSeconds: number;
 }> {
   const limit = getDailyCapLimit();
-  const used = await getClaimsToday();
+  const [claims, admissions] = await Promise.all([
+    getClaimsToday(), getRedis().get<number>(`claim:admissions:${todayKey()}`),
+  ]);
+  const used = admissions ?? claims;
   return {
     used,
     limit,
@@ -117,6 +136,7 @@ export async function getStats() {
     claimsLastHour,
     lastClaimAt,
     rejectionTotal,
+    admissionsToday,
     ...rejectionCounts
   ] = await Promise.all([
     redis.get<number>(KEYS.totalClaims),
@@ -125,6 +145,7 @@ export async function getStats() {
     redis.get<number>(KEYS.hourlyClaims(currentHourKey())),
     redis.get<string>(KEYS.lastClaimAt),
     redis.get<number>(KEYS.rejectionTotal),
+    redis.get<number>(`claim:admissions:${todayKey()}`),
     ...rejectionKeys.map((k) => redis.get<number>(k)),
   ]);
 
@@ -134,12 +155,12 @@ export async function getStats() {
   });
 
   const limit = getDailyCapLimit();
-  const used = claimsToday ?? 0;
+  const used = admissionsToday ?? claimsToday ?? 0;
 
   return {
     totalClaims: totalClaims ?? 0,
     uniqueAddresses: uniqueAddresses ?? 0,
-    claimsToday: used,
+    claimsToday: claimsToday ?? 0,
     claimsLastHour: claimsLastHour ?? 0,
     lastClaimAt: lastClaimAt ?? null,
     dailyCap: {

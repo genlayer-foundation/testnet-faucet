@@ -1,12 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { claimSchema } from "@/lib/validation";
 import { verifyTurnstile } from "@/lib/turnstile";
 import { checkAddressRateLimit, checkIpRateLimit, checkGitHubUserRateLimit, recordRateLimit } from "@/lib/rate-limit";
-import { sendGEN, isRecipientEligible, getFaucetBalance, checkMainnetEthBalance } from "@/lib/faucet";
-import { recordClaim, recordRejection, getDailyCap } from "@/lib/stats";
+import { prepareDirectTransfer, getClients, isRecipientEligible, checkMainnetEthBalance } from "@/lib/faucet";
+import { recordClaim, recordRejection, getDailyCap, reserveDirectSlot, secondsUntilUtcMidnight } from "@/lib/stats";
 import { getRedis } from "@/lib/redis";
 import { getGenlayerChain } from "@/lib/chain";
+import { claimContract } from "@/lib/claim-contract";
+import { sponsorJournalKey, reconcileFunding } from "@/lib/sponsor-transaction";
+import { existingReservation, prepareSponsoredClaim } from "@/lib/sponsored-claim";
 import type { ClaimResponse } from "@/types";
 
 export async function POST(
@@ -53,6 +57,11 @@ export async function POST(
       request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
       request.headers.get("x-real-ip") ??
       "unknown";
+
+    if (claimContract) {
+      const prior = await existingReservation(normalizedAddress, githubUserId);
+      if (prior) return await prepareSponsoredClaim(normalizedAddress, githubUserId, clientIp, prior);
+    }
 
     const turnstileResult = await verifyTurnstile(turnstileToken, clientIp);
     if (!turnstileResult.success) {
@@ -139,6 +148,10 @@ export async function POST(
       );
     }
 
+    if (claimContract) {
+      return await prepareSponsoredClaim(normalizedAddress, githubUserId, clientIp);
+    }
+
     // 10. Global daily cap — bounds worst-case loss regardless of sybil sophistication
     const cap = await getDailyCap();
     if (cap.used >= cap.limit) {
@@ -165,15 +178,19 @@ export async function POST(
         { status: 409 }
       );
     };
-    if (!(await redis.set(lockKey, "1", { nx: true, ex: 60 }))) {
+    const token = randomUUID();
+    const unlock = (key: string) => redis.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end", [key], [token]);
+    if (!(await redis.set(lockKey, token, { nx: true, ex: 60 }))) {
       return lockConflict();
     }
-    if (!(await redis.set(githubLockKey, "1", { nx: true, ex: 60 }))) {
-      await redis.del(lockKey);
+    if (!(await redis.set(githubLockKey, token, { nx: true, ex: 60 }))) {
+      await unlock(lockKey);
       return lockConflict();
     }
 
+    const senderLock = `${sponsorJournalKey()}:lock`;
     try {
+      if (!(await redis.set(senderLock, token, { nx: true, ex: 45 }))) return lockConflict();
       // The limits were read before the locks. A claim for the same wallet or
       // GitHub account may have completed in between, so read them again now
       // that nothing else can be sending for either.
@@ -204,21 +221,27 @@ export async function POST(
         );
       }
 
-      // 12. Check faucet balance
-      const faucetBalance = await getFaucetBalance();
-      const claimAmount = Number(process.env.CLAIM_AMOUNT) || 100;
-      if (parseFloat(faucetBalance) < claimAmount) {
+      // A rollout back to direct transfers still uses the same sponsor nonce.
+      if (await reconcileFunding(true) === "pending") {
+        return NextResponse.json({ success: false, error: "The faucet is confirming another transfer.", retryAfter: 5 },
+          { status: 503 });
+      }
+      const raw = await prepareDirectTransfer(normalizedAddress);
+      if (!raw) {
         await recordRejection("faucet_empty");
-        return NextResponse.json(
-          { success: false, error: "Faucet is currently empty. Please try again later." },
-          { status: 503 }
-        );
+        return NextResponse.json({ success: false, error: "The faucet needs a refill. Try again later." }, { status: 503 });
+      }
+      if (await redis.get(senderLock) !== token) return lockConflict();
+      if (!(await reserveDirectSlot())) {
+        await recordRejection("daily_cap");
+        return NextResponse.json({ success: false, error: "The faucet has reached its daily limit.",
+          retryAfter: secondsUntilUtcMidnight() }, { status: 503 });
       }
 
       // 13. Send transaction
       let txHash: `0x${string}`;
       try {
-        txHash = await sendGEN(normalizedAddress);
+        txHash = await getClients().publicClient.sendRawTransaction({ serializedTransaction: raw });
       } catch (sendErr) {
         console.error("sendGEN failed:", sendErr);
         await recordRejection("send_error");
@@ -237,8 +260,9 @@ export async function POST(
       const explorerUrl = `${explorerBaseUrl}/tx/${txHash}`;
       return NextResponse.json({ success: true, txHash, explorerUrl });
     } finally {
-      await redis.del(githubLockKey);
-      await redis.del(lockKey);
+      await unlock(senderLock);
+      await unlock(githubLockKey);
+      await unlock(lockKey);
     }
   } catch (error) {
     console.error("Claim error:", error);

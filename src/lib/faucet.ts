@@ -4,7 +4,7 @@ import {
   http,
   parseEther,
   formatEther,
-  type Hash,
+  type Hex,
 } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { mainnet } from "viem/chains";
@@ -14,7 +14,7 @@ let account: PrivateKeyAccount | null = null;
 let walletClient: ReturnType<typeof createWalletClient> | null = null;
 let publicClient: ReturnType<typeof createPublicClient> | null = null;
 
-function getAccount(): PrivateKeyAccount {
+export function getAccount(): PrivateKeyAccount {
   if (!account) {
     account = privateKeyToAccount(
       process.env.FAUCET_PRIVATE_KEY as `0x${string}`
@@ -23,7 +23,7 @@ function getAccount(): PrivateKeyAccount {
   return account;
 }
 
-function getClients() {
+export function getClients() {
   if (!walletClient || !publicClient) {
     const chain = getGenlayerChain();
 
@@ -41,19 +41,16 @@ function getClients() {
   return { walletClient: walletClient!, publicClient: publicClient! };
 }
 
-export async function sendGEN(toAddress: `0x${string}`): Promise<Hash> {
-  const claimAmount = Number(process.env.CLAIM_AMOUNT) || 100;
-  const { walletClient } = getClients();
-
+export async function prepareDirectTransfer(to: Hex) {
+  const account = getAccount();
   const chain = getGenlayerChain();
-  const hash = await walletClient.sendTransaction({
-    account: getAccount(),
-    chain,
-    to: toAddress,
-    value: parseEther(String(claimAmount)),
-  });
-
-  return hash;
+  const { publicClient, walletClient } = getClients();
+  const value = parseEther(process.env.CLAIM_AMOUNT || "100");
+  const balance = await publicClient.getBalance({ address: account.address, blockTag: "pending" });
+  if (balance <= value) return null;
+  const request = await walletClient.prepareTransactionRequest({ account, chain, to, value, type: "eip1559" });
+  if (balance < value + request.gas * request.maxFeePerGas) return null;
+  return account.signTransaction({ ...request, chainId: chain.id });
 }
 
 export async function getRecipientBalance(
