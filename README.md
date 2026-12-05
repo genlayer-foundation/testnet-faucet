@@ -91,7 +91,7 @@ The app will be running at `http://localhost:3000`.
 | `NEXT_PUBLIC_CLAIM_AMOUNT` | Displayed claim amount (default: `100`) | No |
 | `BALANCE_THRESHOLD` | Max recipient balance (default: `1000`) | No |
 | `NEXT_PUBLIC_APP_URL` | Canonical URL for metadata | No |
-| `ETHEREUM_RPC_URL` | Ethereum mainnet RPC for the ETH balance checks. Falls back to a public endpoint when unset | No |
+| `ETHEREUM_RPC_URL` | Keyed Ethereum mainnet RPC, tried first for the ETH balance check. Public endpoints are used after it | No |
 
 For local development, Turnstile provides test keys that always pass:
 
