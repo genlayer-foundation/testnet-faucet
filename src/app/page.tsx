@@ -7,11 +7,12 @@ import { Footer } from "@/components/footer";
 import { NetworksCard } from "@/components/networks-card";
 import { getGenlayerChain } from "@/lib/chain";
 import { deploymentNames } from "@/lib/networks";
+import { minEthBalance } from "@/lib/eth-networks";
 
 export default function Home() {
   const chain = getGenlayerChain();
   const claimAmount = Number(process.env.NEXT_PUBLIC_CLAIM_AMOUNT) || 100;
-  const minEthBalance = Number(process.env.NEXT_PUBLIC_MIN_ETH_BALANCE) || 0.01;
+  const minEth = minEthBalance(process.env.NEXT_PUBLIC_MIN_ETH_BALANCE);
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -100,7 +101,7 @@ export default function Home() {
                   strokeLinejoin="round"
                 />
               </svg>
-              Requires {minEthBalance} ETH on mainnet
+              Requires {minEth} ETH on Ethereum, L2s or Sepolia
             </span>
           </div>
 

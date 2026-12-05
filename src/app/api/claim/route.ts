@@ -4,7 +4,9 @@ import { auth } from "@/auth";
 import { claimSchema } from "@/lib/validation";
 import { verifyTurnstile } from "@/lib/turnstile";
 import { checkAddressRateLimit, checkIpRateLimit, checkGitHubUserRateLimit, recordRateLimit } from "@/lib/rate-limit";
-import { prepareDirectTransfer, getClients, isRecipientEligible, checkMainnetEthBalance } from "@/lib/faucet";
+import { prepareDirectTransfer, getClients, isRecipientEligible } from "@/lib/faucet";
+import { checkEthBalance } from "@/lib/eth-balance";
+import { ethNetworkList, minEthBalance } from "@/lib/eth-networks";
 import { recordClaim, recordRejection, getDailyCap, reserveDirectSlot, secondsUntilUtcMidnight } from "@/lib/stats";
 import { getRedis } from "@/lib/redis";
 import { getGenlayerChain } from "@/lib/chain";
@@ -114,25 +116,25 @@ export async function POST(
       );
     }
 
-    // 8. Check mainnet ETH balance (anti-sybil: must hold real ETH)
+    // 8. Check ETH balance across major networks (anti-sybil: must hold real ETH)
     try {
-      const mainnetCheck = await checkMainnetEthBalance(normalizedAddress);
-      if (!mainnetCheck.eligible) {
+      const ethCheck = await checkEthBalance(normalizedAddress);
+      if (!ethCheck.eligible) {
         await recordRejection("eth_balance");
-        const minBalance = Number(process.env.MIN_ETH_BALANCE ?? 0.01);
+        const minBalance = minEthBalance(process.env.MIN_ETH_BALANCE);
         return NextResponse.json(
           {
             success: false,
-            error: `Your wallet must hold at least ${minBalance} ETH on Ethereum mainnet to claim GEN. Your balance: ${mainnetCheck.balance} ETH.`,
+            error: `Your wallet must hold at least ${minBalance} ETH in total on ${ethNetworkList()} to claim GEN. Your balance: ${ethCheck.balance} ETH.`,
           },
           { status: 403 }
         );
       }
     } catch (error) {
-      console.error("Mainnet balance check failed:", error);
+      console.error("ETH balance check failed:", error);
       await recordRejection("rpc_error");
       return NextResponse.json(
-        { success: false, error: "Unable to verify mainnet ETH balance. Please try again later." },
+        { success: false, error: "Unable to verify your ETH balance. Please try again later." },
         { status: 502 }
       );
     }

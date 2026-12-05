@@ -7,6 +7,7 @@ import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { TransactionResult } from "./transaction-result";
 import { claimContract } from "@/lib/claim-contract";
 import type { ClaimResponse } from "@/types";
+import { ethNetworkList, minEthBalance } from "@/lib/eth-networks";
 
 interface FaucetFormProps {
   walletAddress?: string;
@@ -27,7 +28,7 @@ export function FaucetForm({ walletAddress, getWallet }: FaucetFormProps) {
   const turnstileRef = useRef<TurnstileInstance | null>(null);
 
   const claimAmount = Number(process.env.NEXT_PUBLIC_CLAIM_AMOUNT) || 100;
-  const minEthBalance = Number(process.env.NEXT_PUBLIC_MIN_ETH_BALANCE) || 0.01;
+  const minEth = minEthBalance(process.env.NEXT_PUBLIC_MIN_ETH_BALANCE);
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
 
   const resetForm = useCallback(() => {
@@ -145,7 +146,7 @@ export function FaucetForm({ walletAddress, getWallet }: FaucetFormProps) {
         <div>
           {!claimContract && <label htmlFor="address" className="mb-1.5 block text-[13px] font-medium text-text-primary">Wallet Address</label>}
           <p className="mb-2 text-[12px] text-text-secondary">
-            Requires at least {minEthBalance} ETH on Ethereum mainnet
+            Requires at least {minEth} ETH in total on {ethNetworkList()}
           </p>
           {claimContract ? (
               <p className="text-xs text-text-secondary">
