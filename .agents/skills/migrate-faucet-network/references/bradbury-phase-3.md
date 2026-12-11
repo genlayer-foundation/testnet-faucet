@@ -86,3 +86,9 @@ metadata and the "One GEN balance, both testnets" card with network pages, explo
 setup docs). Edit that list when a deployment on the chain starts or retires. Claim limits
 are per wallet, GitHub account and IP and know nothing of deployments, so Clarke needs no
 limit, marker or wallet change: one claim funds a wallet on both.
+
+Each deployment's GenLayer explorer (`explorer` in `src/lib/networks.ts`) is linked from that
+card: `https://scan.bradbury.genlayer.com` and `https://scan.clarke.genlayer.com` (same app,
+same `/tx/<hash>` and `/address/<addr>` routes; Clarke's added 2026-12-11). Claim success
+links stay on the chain explorer (`NEXT_PUBLIC_EXPLORER_URL`), because a faucet payout is a
+rollup transfer, not a GenLayer transaction.
