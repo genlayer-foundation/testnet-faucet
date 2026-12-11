@@ -23,6 +23,7 @@ export const testnetDeployments: TestnetDeployment[] = [
     name: "Clarke",
     role: "Public testnet",
     networkPage: `${DOCS}/developers/networks#testnet-clarke`,
+    explorer: "https://scan.clarke.genlayer.com",
   },
 ];
 

@@ -34,11 +34,7 @@ export function NetworksCard({ chainId, explorerUrl }: { chainId: number; explor
             </span>
             <span className="flex gap-4 text-[12px]">
               <ExternalLink href={d.networkPage}>Network</ExternalLink>
-              {d.explorer ? (
-                <ExternalLink href={d.explorer}>Explorer</ExternalLink>
-              ) : (
-                <span className="text-text-muted">Explorer soon</span>
-              )}
+              {d.explorer && <ExternalLink href={d.explorer}>Explorer</ExternalLink>}
             </span>
           </li>
         ))}
